@@ -47,8 +47,9 @@ def fetch(url):
 def sitemap_ids():
     code, xml = fetch(SITEMAP)
     if code != "200":
-        print(f"micro1 sitemap refused: HTTP {code}")
-        sys.exit(1)
+        # micro1 refuses some GitHub servers but not others; skip quietly, retry next run
+        print(f"micro1 sitemap refused this run (HTTP {code}). Skipping; will try again next run.")
+        sys.exit(0)
     ids = re.findall(r"<loc>https://jobs\.micro1\.ai/post/([^<\s/]+)/?</loc>", xml)
     print(f"Sitemap lists {len(ids)} micro1 job pages")
     if not ids:
@@ -137,9 +138,9 @@ def main():
             if posted >= MAX_POSTS_PER_RUN:
                 break  # the rest are posted on the next run
             details = job_details(job_id)
-            seen.add(job_id)
             if not details:
-                continue
+                continue  # page refused this run; retried next run
+            seen.add(job_id)
             send(token, channel, build_message(details), pattern.replace("{id}", job_id))
             posted += 1
             time.sleep(3)
