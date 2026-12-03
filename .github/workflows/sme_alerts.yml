@@ -1,0 +1,41 @@
+name: SME Careers Job Alerts
+
+on:
+  schedule:
+    - cron: "7-59/15 * * * *"   # every 15 minutes, offset from the Mercor bot
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: repo-state-writes
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check SME Careers and post to Telegram
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          SME_CURL: ${{ secrets.SME_CURL }}
+          SME_JOB_LINK: ${{ secrets.SME_JOB_LINK }}
+        run: python sme_bot.py
+
+      - name: Save what was already posted
+        run: |
+          git config user.name "sme-alerts-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add sme_seen.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Update SME Careers seen jobs"
+          git pull --rebase
+          git push
