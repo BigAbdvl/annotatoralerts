@@ -1,0 +1,67 @@
+name: OpenTrain micro1 probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find micro1 jobs on OpenTrain and where their apply links lead
+        run: |
+          python3 - <<'EOF'
+          import json, subprocess, collections
+
+          BASE = "https://app.opentrain.ai/api/public/v1/jobs"
+
+          def get(url):
+              out = subprocess.run(["curl", "-s", "--max-time", "60", url, "-H", "accept: application/json"],
+                                   capture_output=True, text=True).stdout
+              return json.loads(out)
+
+          jobs, cursor, pages, param = [], None, 0, None
+          first = get(BASE)
+          jobs.extend(first.get("jobs", []))
+          cursor = first.get("nextCursor")
+          # find which query name the API uses for the next page
+          for name in ("cursor", "after", "nextCursor", "page_cursor"):
+              if not cursor:
+                  break
+              trial = get(f"{BASE}?{name}={cursor}")
+              ids = {j["id"] for j in jobs}
+              new = [j for j in trial.get("jobs", []) if j["id"] not in ids]
+              if new:
+                  param = name
+                  jobs.extend(new)
+                  cursor = trial.get("nextCursor")
+                  break
+          print("Paging parameter:", param)
+          while cursor and param and pages < 60:
+              data = get(f"{BASE}?{param}={cursor}")
+              batch = data.get("jobs", [])
+              if not batch:
+                  break
+              jobs.extend(batch)
+              cursor = data.get("nextCursor")
+              pages += 1
+          print("Total jobs fetched:", len(jobs))
+
+          companies = collections.Counter((j.get("companyName") or "").strip() for j in jobs)
+          print("Top companies:")
+          for name, count in companies.most_common(15):
+              print(f"  {count:4d}  {name}")
+
+          micro = [j for j in jobs if "micro1" in (j.get("companyName") or "").lower().replace(" ", "")]
+          print("micro1 jobs found:", len(micro))
+          print("applyMode values for micro1 jobs:", collections.Counter(j.get("applyMode") for j in micro))
+
+          for j in micro[:3]:
+              final = subprocess.run(["curl", "-s", "-L", "-o", "/dev/null", "--max-time", "30",
+                                      "-w", "%{url_effective}", j["applyUrl"]],
+                                     capture_output=True, text=True).stdout
+              print("---")
+              print("Title:      ", j.get("title"))
+              print("applyMode:  ", j.get("applyMode"))
+              print("applyUrl:   ", j.get("applyUrl"))
+              print("Leads to:   ", final)
+          EOF
