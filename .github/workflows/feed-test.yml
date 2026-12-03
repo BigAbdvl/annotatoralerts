@@ -1,0 +1,60 @@
+name: Feed connection test
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform name (for your reference)"
+        required: true
+      curl_command:
+        description: "Paste the curl command (no cookies, no authorization lines)"
+        required: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Can GitHub reach this platform?
+        env:
+          CURL_CMD: ${{ inputs.curl_command }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          echo "Platform: $PLATFORM"
+          CMD=$(printf '%s' "$CURL_CMD" | tr '\n' ' ' | sed 's/\\ / /g')
+          bash -c "$CMD --silent --compressed --output /tmp/feed.json --write-out '%{http_code}'" > /tmp/code.txt || true
+          CODE=$(cat /tmp/code.txt)
+          echo "HTTP status: $CODE"
+          if [ "$CODE" != "200" ]; then
+            echo "RESULT: BLOCKED or refused - this platform will not work from GitHub"
+            head -c 500 /tmp/feed.json; exit 1
+          fi
+          echo "RESULT: OK - GitHub can reach this platform"
+          python3 - <<'EOF'
+          import json
+          raw = open("/tmp/feed.json").read()
+          try:
+              data = json.loads(raw)
+          except ValueError:
+              print("RESULT: response is not JSON (a web page, not a data feed). First 300 characters:")
+              print(raw[:300]); raise SystemExit(1)
+          def find_jobs(obj, path="top"):
+              if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+                  return path, obj
+              if isinstance(obj, dict):
+                  for key, value in obj.items():
+                      found = find_jobs(value, key)
+                      if found:
+                          return found
+              return None
+          if isinstance(data, dict):
+              print("Top-level keys:", list(data.keys()))
+          found = find_jobs(data)
+          if not found:
+              print("No job list found in the response."); raise SystemExit(1)
+          key, jobs = found
+          print("Jobs are under key:", key)
+          print("Number of jobs:", len(jobs))
+          print("FIELDS OF FIRST JOB:")
+          for k, v in jobs[0].items():
+              print(f"  {k}: {json.dumps(v)[:120]}")
+          EOF
