@@ -1,0 +1,36 @@
+name: micro1 Job Alerts (sitemap)
+
+on:
+  schedule:
+    - cron: "11-59/15 * * * *"   # every 15 minutes, offset from the other bots
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Check micro1 and post to Telegram
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          MICRO1_JOB_LINK: ${{ secrets.MICRO1_JOB_LINK }}
+        run: python micro1_bot.py
+
+      - name: Save what was already posted
+        run: |
+          git config user.name "micro1-alerts-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add micro1_seen.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Update micro1 seen jobs"
+          git pull --rebase
+          git push
