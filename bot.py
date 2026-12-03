@@ -4,14 +4,18 @@ Reads micro1's public job feed, compares it with the last run (seen.json),
 and posts new jobs and pay changes to a Telegram channel.
 
 Settings come from GitHub Secrets (environment variables):
+  FEED_CURL       Chrome "Copy as cURL (bash)" of the portal request (preferred)
   FEED_URL        full Request URL of the "portal?page=1&limit=18&key=..." request
   BOT_TOKEN       Telegram bot token from @BotFather
   CHANNEL_ID      your channel username, e.g. @micro1jobalerts
   REFERRAL_CODE   (optional) your micro1 referral code, added to Apply links
   POST_ON_FIRST_RUN (optional) "true" to post every job on the first run
+  FEED_BODY       (optional) the Request Payload the browser sends, if not {}
 """
 
 import json
+import re
+import shlex
 import os
 import sys
 import time
@@ -34,28 +38,69 @@ def env(name, required=True, default=""):
 
 
 def page_url(feed_url, page):
-    parts = urllib.parse.urlsplit(feed_url)
-    query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
-    query["page"] = str(page)  # keep micro1's own limit value
-    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+    # change only the page number; leave the rest of micro1's URL exactly as copied
+    if re.search(r"([?&])page=\d+", feed_url):
+        return re.sub(r"([?&])page=\d+", lambda m: f"{m.group(1)}page={page}", feed_url, count=1)
+    sep = "&" if "?" in feed_url else "?"
+    return f"{feed_url}{sep}page={page}"
+
+
+def parse_curl(curl_text):
+    """Turn Chrome's 'Copy as cURL' text into method, url, headers, body."""
+    text = curl_text.replace("\\\n", " ").replace("^\n", " ")
+    parts = shlex.split(text)
+    method, url, headers, body = None, None, {}, None
+    i = 1
+    while i < len(parts):
+        tok = parts[i]
+        nxt = parts[i + 1] if i + 1 < len(parts) else ""
+        if tok in ("-X", "--request"):
+            method = nxt; i += 2; continue
+        if tok in ("-H", "--header"):
+            name, _, value = nxt.partition(":")
+            name = name.strip()
+            if name.lower() not in ("cookie", "content-length", "accept-encoding"):
+                headers[name] = value.strip()
+            i += 2; continue
+        if tok in ("--data", "--data-raw", "--data-binary", "-d", "--data-ascii"):
+            body = nxt.lstrip("$") if nxt.startswith("$'") else nxt
+            i += 2; continue
+        if tok in ("-b", "--cookie", "-u", "--user", "-A", "--user-agent", "-e", "--referer", "-o"):
+            if tok in ("-A", "--user-agent"):
+                headers["User-Agent"] = nxt
+            if tok in ("-e", "--referer"):
+                headers["Referer"] = nxt
+            i += 2; continue
+        if tok.startswith("http"):
+            url = tok
+        i += 1
+    if not url:
+        sys.exit("FEED_CURL has no URL - copy it again with right-click > Copy > Copy as cURL (bash).")
+    method = method or ("POST" if body is not None else "GET")
+    return method, url, headers, body
 
 
 def get_json(url):
-    req = urllib.request.Request(url, headers={
-        "User-Agent": UA,
-        "Accept": "application/json",
-        "Origin": "https://www.micro1.ai",
-        "Referer": "https://www.micro1.ai/",
-    })
+    curl_text = os.environ.get("FEED_CURL", "").strip()
+    if curl_text:
+        method, _, headers, body = parse_curl(curl_text)
+    else:
+        method, headers, body = "POST", {
+            "Accept": "application/json, text/plain, */*",
+            "Content-Type": "application/json",
+            "Origin": "https://www.micro1.ai",
+            "Referer": "https://www.micro1.ai/",
+        }, (os.environ.get("FEED_BODY") or "{}")
+    headers.setdefault("User-Agent", UA)
+    data = body.encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
-        body = err.read().decode("utf-8", "ignore")[:600]
-        safe_url = url.split("key=")[0] + "key=HIDDEN"
-        print(f"micro1 feed refused the request: HTTP {err.code}")
-        print(f"URL tried: {safe_url}")
-        print(f"Server said: {body}")
+        detail = err.read().decode("utf-8", "ignore")[:600]
+        print(f"micro1 feed refused the request: HTTP {err.code} ({method})")
+        print(f"Server said: {detail}")
         sys.exit(1)
 
 
@@ -162,7 +207,10 @@ def fingerprint(job):
 
 
 def main():
-    feed_url = env("FEED_URL")
+    if os.environ.get("FEED_CURL", "").strip():
+        feed_url = parse_curl(os.environ["FEED_CURL"])[1]
+    else:
+        feed_url = env("FEED_URL")
     token = env("BOT_TOKEN")
     channel = env("CHANNEL_ID")
     referral = env("REFERRAL_CODE", required=False)
