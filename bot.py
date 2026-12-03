@@ -36,8 +36,7 @@ def env(name, required=True, default=""):
 def page_url(feed_url, page):
     parts = urllib.parse.urlsplit(feed_url)
     query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
-    query["page"] = str(page)
-    query["limit"] = str(PAGE_SIZE)
+    query["page"] = str(page)  # keep micro1's own limit value
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
@@ -48,8 +47,16 @@ def get_json(url):
         "Origin": "https://www.micro1.ai",
         "Referer": "https://www.micro1.ai/",
     })
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", "ignore")[:600]
+        safe_url = url.split("key=")[0] + "key=HIDDEN"
+        print(f"micro1 feed refused the request: HTTP {err.code}")
+        print(f"URL tried: {safe_url}")
+        print(f"Server said: {body}")
+        sys.exit(1)
 
 
 def fetch_all_jobs(feed_url):
