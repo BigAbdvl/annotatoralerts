@@ -24,10 +24,12 @@ jobs:
 
       - name: Check micro1 and post to Telegram
         env:
+          FEED_CURL: ${{ secrets.FEED_CURL }}
           FEED_URL: ${{ secrets.FEED_URL }}
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
           REFERRAL_CODE: ${{ secrets.REFERRAL_CODE }}
+          FEED_BODY: ${{ secrets.FEED_BODY }}
           POST_ON_FIRST_RUN: "false"
         run: python bot.py
 
