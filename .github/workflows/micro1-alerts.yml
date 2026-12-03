@@ -1,0 +1,40 @@
+name: micro1 Job Alerts
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # every 15 minutes (GitHub may delay a few minutes)
+  workflow_dispatch:          # adds a "Run workflow" button for manual runs
+
+permissions:
+  contents: write
+
+concurrency:
+  group: micro1-alerts
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check micro1 and post to Telegram
+        env:
+          FEED_URL: ${{ secrets.FEED_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          REFERRAL_CODE: ${{ secrets.REFERRAL_CODE }}
+          POST_ON_FIRST_RUN: "false"
+        run: python bot.py
+
+      - name: Save what was already posted
+        run: |
+          git config user.name "micro1-alerts-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add seen.json
+          git diff --cached --quiet || git commit -m "Update seen jobs"
+          git push
