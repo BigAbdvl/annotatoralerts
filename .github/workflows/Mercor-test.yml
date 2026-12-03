@@ -1,0 +1,49 @@
+name: Mercor connection test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Can GitHub reach Mercor?
+        env:
+          MERCOR_CURL: ${{ secrets.MERCOR_CURL }}
+        run: |
+          if [ -z "$MERCOR_CURL" ]; then echo "RESULT: MERCOR_CURL secret is missing"; exit 1; fi
+          CMD="${MERCOR_CURL%"${MERCOR_CURL##*[![:space:]]}"}"
+          bash -c "$CMD --silent --compressed --output /tmp/mercor.json --write-out '%{http_code}'" > /tmp/code.txt || true
+          CODE=$(cat /tmp/code.txt)
+          echo "HTTP status: $CODE"
+          if [ "$CODE" != "200" ]; then
+            echo "RESULT: BLOCKED or refused - Mercor will not work from GitHub"
+            head -c 500 /tmp/mercor.json; exit 1
+          fi
+          echo "RESULT: OK - GitHub can reach Mercor"
+          python3 - <<'EOF'
+          import json
+          data = json.load(open("/tmp/mercor.json"))
+          def first_list(obj):
+              if isinstance(obj, list):
+                  return obj
+              if isinstance(obj, dict):
+                  for key, value in obj.items():
+                      if isinstance(value, list) and value and isinstance(value[0], dict):
+                          print("Jobs are under key:", key)
+                          return value
+                  for value in obj.values():
+                      found = first_list(value)
+                      if found:
+                          return found
+              return []
+          if isinstance(data, dict):
+              print("Top-level keys:", list(data.keys()))
+          jobs = first_list(data)
+          print("Number of jobs:", len(jobs))
+          if jobs:
+              print("FIELDS OF FIRST JOB:")
+              for key, value in jobs[0].items():
+                  text = json.dumps(value)
+                  print(f"  {key}: {text[:120]}")
+          EOF
