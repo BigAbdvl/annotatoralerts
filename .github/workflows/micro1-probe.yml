@@ -1,0 +1,55 @@
+name: micro1 sitemap probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Can GitHub read micro1's sitemap and job pages?
+        run: |
+          python3 - <<'EOF'
+          import json, re, subprocess, html
+
+          UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+
+          def fetch(url):
+              r = subprocess.run(["curl", "-sL", "--max-time", "30", "-A", UA,
+                                  "-w", "\n%{http_code}", url], capture_output=True, text=True)
+              body, _, code = r.stdout.rpartition("\n")
+              return code.strip(), body
+
+          code, xml = fetch("https://jobs.micro1.ai/sitemap.xml")
+          print("Sitemap HTTP status:", code)
+          posts = re.findall(r"<loc>(https://jobs\.micro1\.ai/post/[^<]+)</loc>", xml)
+          print("Job pages listed:", len(posts))
+          if code != "200" or not posts:
+              print("RESULT: BLOCKED or empty - micro1 sitemap will not work from GitHub")
+              raise SystemExit(1)
+
+          for url in posts[:2]:
+              code, page = fetch(url)
+              print("=" * 60)
+              print("Job page:", url)
+              print("HTTP status:", code)
+              t = re.search(r"<title[^>]*>(.*?)</title>", page, re.S)
+              print("Title tag:", html.unescape(t.group(1).strip()) if t else None)
+              for prop in ("og:title", "og:description", "description"):
+                  m = re.search(r'<meta[^>]+(?:property|name)="%s"[^>]+content="([^"]*)"' % prop, page)
+                  print(f"{prop}:", html.unescape(m.group(1))[:200] if m else None)
+              for block in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', page, re.S):
+                  try:
+                      data = json.loads(block)
+                  except ValueError:
+                      continue
+                  if isinstance(data, dict) and data.get("@type") == "JobPosting":
+                      print("JobPosting data found:")
+                      for k in ("title", "datePosted", "employmentType", "baseSalary", "jobLocationType", "validThrough"):
+                          print(f"  {k}: {json.dumps(data.get(k))[:200]}")
+              if "__NEXT_DATA__" in page:
+                  print("Page also has __NEXT_DATA__ (full job data embedded)")
+          print("=" * 60)
+          print("RESULT: OK - GitHub can read micro1's sitemap" if code == "200" else "RESULT: job pages refused")
+          EOF
