@@ -51,7 +51,11 @@ jobs:
           for name, count in companies.most_common(15):
               print(f"  {count:4d}  {name}")
 
-          micro = [j for j in jobs if "micro1" in (j.get("companyName") or "").lower().replace(" ", "")]
+          print("applyMode values (all jobs):", collections.Counter(j.get("applyMode") for j in jobs))
+          def mentions_micro1(j):
+              text = " ".join(str(j.get(k) or "") for k in ("title", "summary", "metaDescription", "descriptionText"))
+              return "micro1" in text.lower().replace(" ", "")
+          micro = [j for j in jobs if mentions_micro1(j)]
           print("micro1 jobs found:", len(micro))
           print("applyMode values for micro1 jobs:", collections.Counter(j.get("applyMode") for j in micro))
 
@@ -64,4 +68,7 @@ jobs:
               print("applyMode:  ", j.get("applyMode"))
               print("applyUrl:   ", j.get("applyUrl"))
               print("Leads to:   ", final)
+              text = str(j.get("descriptionText") or "")
+              i = text.lower().find("micro1")
+              print("Mentions:   ", text[max(0, i - 60): i + 80].replace("\n", " "))
           EOF
